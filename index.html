@@ -29,6 +29,7 @@
             flex-direction: column;
             align-items: center;
             gap: 15px;
+            flex: 1;
         }
         input[type="text"] {
             width: 90%;
@@ -52,11 +53,14 @@
             font-weight: bold;
             width: 100%;
             max-width: 300px;
+            transition: background 0.2s;
+            cursor: pointer;
         }
         .hint {
             color: var(--tg-theme-hint-color, #888);
             font-size: 14px;
             text-align: center;
+            margin-bottom: 10px;
         }
         .hint code {
             background: var(--tg-theme-secondary-bg-color, #222);
@@ -71,7 +75,7 @@
 
     <div class="controls">
         <div class="hint">
-            Введи функцию от <b>x</b>.<br>
+            Введи функцию от <b>x</b> (от -1 до 1).<br>
             Примеры: <code>sin(x * 20)</code>, <code>x * x</code>, <code>x > 0 ? 1 : -1</code>
         </div>
         <input type="text" id="equationInput" value="sin(x * 20)" placeholder="Введи уравнение...">
@@ -79,23 +83,23 @@
     </div>
 
     <script>
-        // Инициализация Telegram Web App
-        const tg = window.Telegram.WebApp;
-        tg.expand(); // Развернуть на весь экран
-        tg.ready();  // Сообщить Telegram, что приложение готово
+        // Инициализация Telegram Web App (если открыто в Telegram)
+        const tg = window.Telegram ? window.Telegram.WebApp : null;
+        if (tg) {
+            tg.expand();
+            tg.ready();
+        }
 
         const canvas = document.getElementById('graphCanvas');
         const ctx = canvas.getContext('2d');
         const eqInput = document.getElementById('equationInput');
         const playBtn = document.getElementById('playBtn');
 
-        const SAMPLE_RATE = 44100;
-        const DURATION = 1.0;
         let audioCtx = null;
         let currentSource = null;
         let isPlaying = false;
 
-        // --- Отрисовка ---
+        // --- 1. Отрисовка графика ---
         function resizeCanvas() {
             canvas.width = canvas.clientWidth * window.devicePixelRatio;
             canvas.height = canvas.clientHeight * window.devicePixelRatio;
@@ -104,7 +108,7 @@
         }
 
         function safeEval(expr, x) {
-            const safeExpr = expr.replace(/\^/g, '**');
+            const safeExpr = expr.replace(/\^/g, '**'); // Поддержка степени ^
             try {
                 const func = new Function('x', `return ${safeExpr};`);
                 const val = func(x);
@@ -120,7 +124,7 @@
             ctx.clearRect(0, 0, w, h);
 
             // Оси
-            ctx.strokeStyle = tg.themeParams.hint_color || '#333';
+            ctx.strokeStyle = tg ? tg.themeParams.hint_color || '#333' : '#333';
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(0, h / 2);
@@ -132,7 +136,7 @@
             const expr = eqInput.value;
             if (!expr) return;
 
-            ctx.strokeStyle = tg.themeParams.button_color || '#4a90e2';
+            ctx.strokeStyle = tg ? tg.themeParams.button_color || '#4a90e2' : '#4a90e2';
             ctx.lineWidth = 2;
             ctx.beginPath();
 
@@ -148,27 +152,35 @@
             ctx.stroke();
         }
 
-        // --- Звук ---
+        // --- 2. Генерация звука ---
         function playSound() {
             if (isPlaying) {
                 stopSound();
                 return;
             }
 
-            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            if (audioCtx.state === 'suspended') audioCtx.resume();
-
             const expr = eqInput.value;
             if (!expr) return;
 
-            const numSamples = Math.floor(SAMPLE_RATE * DURATION);
-            const buffer = audioCtx.createBuffer(1, numSamples, SAMPLE_RATE);
+            // Создаем контекст только при клике (требование браузеров)
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+
+            const sampleRate = audioCtx.sampleRate; // Берем частоту устройства
+            const duration = 1.0; 
+            const numSamples = Math.floor(sampleRate * duration);
+            const buffer = audioCtx.createBuffer(1, numSamples, sampleRate);
             const data = buffer.getChannelData(0);
 
             for (let i = 0; i < numSamples; i++) {
                 const x = (i / numSamples) * 2 - 1;
                 let val = safeEval(expr, x);
-                data[i] = Math.max(-1, Math.min(1, val));
+                // Ограничиваем [-1, 1] и делаем тише (0.5), чтобы не было хрипа
+                data[i] = Math.max(-1, Math.min(1, val)) * 0.5; 
             }
 
             currentSource = audioCtx.createBufferSource();
@@ -179,8 +191,9 @@
 
             isPlaying = true;
             playBtn.textContent = 'Остановить';
-            // Вибрация при нажатии (если поддерживается)
-            tg.HapticFeedback.impactOccurred('medium');
+            playBtn.style.background = '#e74c3c';
+            
+            if (tg) tg.HapticFeedback.impactOccurred('medium');
         }
 
         function stopSound() {
@@ -191,9 +204,12 @@
             }
             isPlaying = false;
             playBtn.textContent = 'Воспроизвести';
+            playBtn.style.background = tg ? tg.themeParams.button_color || '#4a90e2' : '#4a90e2';
         }
 
+        // --- 3. Слушатели ---
         window.addEventListener('resize', resizeCanvas);
+        
         eqInput.addEventListener('input', () => {
             drawGraph();
             if (isPlaying) {
@@ -201,8 +217,10 @@
                 playSound();
             }
         });
+        
         playBtn.addEventListener('click', playSound);
 
+        // Инициализация
         resizeCanvas();
     </script>
 </body>
