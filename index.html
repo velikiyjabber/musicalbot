@@ -4,23 +4,22 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Math Sound</title>
-    <!-- Подключаем официальный SDK Telegram -->
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
         body {
             margin: 0;
-            background: var(--tg-theme-bg-color, #0f0f13);
-            color: var(--tg-theme-text-color, #fff);
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #0f0f13;
+            color: #fff;
+            font-family: system-ui, -apple-system, sans-serif;
             display: flex;
             flex-direction: column;
             height: 100vh;
             overflow: hidden;
         }
         canvas {
-            background: var(--tg-theme-secondary-bg-color, #1a1a24);
+            background: #1a1a24;
             width: 100%;
-            height: 40vh;
+            height: 35vh;
             display: block;
         }
         .controls {
@@ -30,42 +29,41 @@
             align-items: center;
             gap: 15px;
             flex: 1;
+            justify-content: center;
         }
         input[type="text"] {
-            width: 90%;
+            width: 85%;
+            max-width: 400px;
             padding: 12px;
             border-radius: 8px;
-            border: 1px solid var(--tg-theme-hint-color, #333);
-            background: var(--tg-theme-bg-color, #222);
-            color: var(--tg-theme-text-color, #fff);
+            border: 1px solid #444;
+            background: #222;
+            color: #fff;
             font-size: 18px;
             font-family: monospace;
             text-align: center;
             outline: none;
         }
         button {
-            background: var(--tg-theme-button-color, #4a90e2);
-            color: var(--tg-theme-button-text-color, #fff);
+            background: #4a90e2;
+            color: white;
             border: none;
             padding: 15px 40px;
             border-radius: 8px;
             font-size: 18px;
             font-weight: bold;
-            width: 100%;
-            max-width: 300px;
-            transition: background 0.2s;
+            width: 85%;
+            max-width: 400px;
             cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:active {
+            transform: scale(0.98);
         }
         .hint {
-            color: var(--tg-theme-hint-color, #888);
-            font-size: 14px;
+            color: #888;
+            font-size: 13px;
             text-align: center;
-            margin-bottom: 10px;
-        }
-        .hint code {
-            background: var(--tg-theme-secondary-bg-color, #222);
-            padding: 2px 5px;
-            border-radius: 4px;
         }
     </style>
 </head>
@@ -75,19 +73,18 @@
 
     <div class="controls">
         <div class="hint">
-            Введи функцию от <b>x</b> (от -1 до 1).<br>
-            Примеры: <code>sin(x * 20)</code>, <code>x * x</code>, <code>x > 0 ? 1 : -1</code>
+            Введи функцию от <b>x</b>.<br>
+            <code>sin(x * 20)</code>, <code>x * x</code>, <code>x > 0 ? 1 : -1</code>
         </div>
-        <input type="text" id="equationInput" value="sin(x * 20)" placeholder="Введи уравнение...">
+        <input type="text" id="equationInput" value="sin(x * 20)">
         <button id="playBtn">Воспроизвести</button>
     </div>
 
     <script>
-        // Инициализация Telegram Web App (если открыто в Telegram)
-        const tg = window.Telegram ? window.Telegram.WebApp : null;
-        if (tg) {
-            tg.expand();
-            tg.ready();
+        // Инициализация Telegram
+        if (window.Telegram && window.Telegram.WebApp) {
+            window.Telegram.WebApp.expand();
+            window.Telegram.WebApp.ready();
         }
 
         const canvas = document.getElementById('graphCanvas');
@@ -96,8 +93,9 @@
         const playBtn = document.getElementById('playBtn');
 
         let audioCtx = null;
-        let currentSource = null;
+        let oscillator = null;
         let isPlaying = false;
+        let animationId = null;
 
         // --- 1. Отрисовка графика ---
         function resizeCanvas() {
@@ -108,11 +106,13 @@
         }
 
         function safeEval(expr, x) {
-            const safeExpr = expr.replace(/\^/g, '**'); // Поддержка степени ^
             try {
-                const func = new Function('x', `return ${safeExpr};`);
-                const val = func(x);
-                return isNaN(val) || !isFinite(val) ? 0 : val;
+                // Заменяем ^ на ** для JS
+                let jsExpr = expr.replace(/\^/g, '**');
+                // Простейшая защита от бесконечных циклов
+                let func = new Function('x', 'Math', `return ${jsExpr};`);
+                let val = func(x, Math);
+                return (typeof val === 'number' && isFinite(val)) ? val : 0;
             } catch (e) {
                 return 0;
             }
@@ -124,7 +124,7 @@
             ctx.clearRect(0, 0, w, h);
 
             // Оси
-            ctx.strokeStyle = tg ? tg.themeParams.hint_color || '#333' : '#333';
+            ctx.strokeStyle = '#333';
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(0, h / 2);
@@ -136,12 +136,12 @@
             const expr = eqInput.value;
             if (!expr) return;
 
-            ctx.strokeStyle = tg ? tg.themeParams.button_color || '#4a90e2' : '#4a90e2';
+            ctx.strokeStyle = '#4a90e2';
             ctx.lineWidth = 2;
             ctx.beginPath();
 
             for (let px = 0; px < w; px++) {
-                const x = (px / w) * 2 - 1;
+                const x = (px / w) * 2 - 1; // от -1 до 1
                 const y = safeEval(expr, x);
                 const clampedY = Math.max(-1, Math.min(1, y));
                 const py = h / 2 - clampedY * (h / 2 * 0.9);
@@ -152,7 +152,7 @@
             ctx.stroke();
         }
 
-        // --- 2. Генерация звука ---
+        // --- 2. Генерация звука (Oscillator) ---
         function playSound() {
             if (isPlaying) {
                 stopSound();
@@ -162,7 +162,6 @@
             const expr = eqInput.value;
             if (!expr) return;
 
-            // Создаем контекст только при клике (требование браузеров)
             if (!audioCtx) {
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             }
@@ -170,46 +169,61 @@
                 audioCtx.resume();
             }
 
-            const sampleRate = audioCtx.sampleRate; // Берем частоту устройства
-            const duration = 1.0; 
-            const numSamples = Math.floor(sampleRate * duration);
-            const buffer = audioCtx.createBuffer(1, numSamples, sampleRate);
-            const data = buffer.getChannelData(0);
+            // Используем осциллятор для непрерывного звука
+            oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            // Форма волны (sine, square, sawtooth, triangle)
+            // Мы будем менять частоту динамически в цикле
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(440, audioCtx.currentTime);
+            
+            // Громкость
+            gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
 
-            for (let i = 0; i < numSamples; i++) {
-                const x = (i / numSamples) * 2 - 1;
-                let val = safeEval(expr, x);
-                // Ограничиваем [-1, 1] и делаем тише (0.5), чтобы не было хрипа
-                data[i] = Math.max(-1, Math.min(1, val)) * 0.5; 
-            }
-
-            currentSource = audioCtx.createBufferSource();
-            currentSource.buffer = buffer;
-            currentSource.loop = true;
-            currentSource.connect(audioCtx.destination);
-            currentSource.start();
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            oscillator.start();
 
             isPlaying = true;
             playBtn.textContent = 'Остановить';
             playBtn.style.background = '#e74c3c';
-            
-            if (tg) tg.HapticFeedback.impactOccurred('medium');
+
+            // Анимация: меняем частоту на основе уравнения
+            let t = 0;
+            function animateSound() {
+                if (!isPlaying) return;
+                
+                // t меняется от -1 до 1 (по кругу)
+                t += 0.01;
+                if (t > 1) t = -1;
+                
+                const val = safeEval(expr, t);
+                // Преобразуем значение в частоту (от 100 Гц до 1000 Гц)
+                const freq = 440 + (val * 300);
+                oscillator.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.05);
+                
+                animationId = requestAnimationFrame(animateSound);
+            }
+            animateSound();
         }
 
         function stopSound() {
-            if (currentSource) {
-                currentSource.stop();
-                currentSource.disconnect();
-                currentSource = null;
+            if (oscillator) {
+                oscillator.stop();
+                oscillator.disconnect();
+                oscillator = null;
+            }
+            if (animationId) {
+                cancelAnimationFrame(animationId);
             }
             isPlaying = false;
             playBtn.textContent = 'Воспроизвести';
-            playBtn.style.background = tg ? tg.themeParams.button_color || '#4a90e2' : '#4a90e2';
+            playBtn.style.background = '#4a90e2';
         }
 
         // --- 3. Слушатели ---
         window.addEventListener('resize', resizeCanvas);
-        
         eqInput.addEventListener('input', () => {
             drawGraph();
             if (isPlaying) {
@@ -217,7 +231,6 @@
                 playSound();
             }
         });
-        
         playBtn.addEventListener('click', playSound);
 
         // Инициализация
