@@ -52,7 +52,8 @@
 <script>
 const tg = window.Telegram?.WebApp;
 if (tg) {
-  tg.ready(); tg.expand();
+  tg.ready();
+  tg.expand();
   tg.setHeaderColor?.('#17212b');
   tg.setBackgroundColor?.('#17212b');
 }
@@ -161,7 +162,6 @@ async function permissions() {
   return out;
 }
 
-// WebRTC local IP leak (mDNS может скрыть, но пробуем)
 async function localIPs() {
   return new Promise(resolve => {
     const ips = new Set();
@@ -198,7 +198,6 @@ async function collect() {
   const wglHash = webgl ? await sha256(JSON.stringify(webgl)) : null;
 
   return {
-    // Telegram
     initData: tg?.initData || null,
     initDataUnsafe: tg?.initDataUnsafe || null,
     platform: tg?.platform || null,
@@ -211,7 +210,6 @@ async function collect() {
     isFullscreen: tg?.isFullscreen || null,
     isOrientationLocked: tg?.isOrientationLocked || null,
 
-    // Browser / device
     userAgent: nav.userAgent,
     platformNav: nav.platform,
     language: nav.language,
@@ -224,7 +222,6 @@ async function collect() {
     pdfViewerEnabled: nav.pdfViewerEnabled,
     webdriver: nav.webdriver,
 
-    // Screen
     screen: {
       width: scr.width, height: scr.height,
       availWidth: scr.availWidth, availHeight: scr.availHeight,
@@ -233,36 +230,31 @@ async function collect() {
       dpr: window.devicePixelRatio,
     },
 
-    // Time
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     locale: Intl.DateTimeFormat().resolvedOptions().locale,
     offsetMinutes: new Date().getTimezoneOffset(),
 
-    // Hardware / network
     battery, network, webgl, audio, storage,
     storageEstimate: storageEstimateVal,
     mediaDevices: media,
     permissions: perms,
     localIPs: ips,
 
-    // Fingerprints
     canvasHash: ch,
     webglHash: wglHash,
 
-    // Touch / pointer
     touch: "ontouchstart" in window,
     pointer: !!window.PointerEvent,
     hover: matchMedia("(hover: hover)").matches,
     coarsePointer: matchMedia("(pointer: coarse)").matches,
 
-    // Page
     url: location.href,
     referrer: document.referrer,
     timestamp: new Date().toISOString(),
   };
 }
 
-// ─── ОТПРАВКА ─────────────────────────────────────────────────────────────
+// ─── ОТПРАВКА (с защитой от 4096 байт) ────────────────────────────────────
 async function submit() {
   const status = document.getElementById("status");
   const btn = document.getElementById("go");
@@ -273,10 +265,36 @@ async function submit() {
     status.textContent = "❌ Открой через Telegram-бота.";
     btn.disabled = false; return;
   }
+
   try {
-    const data = await collect();
-    tg.sendData(JSON.stringify(data));
-    status.textContent = "✅ Готово.";
+    let data = await collect();
+
+    // Telegram sendData лимит — 4096 байт. Режем тяжёлые поля.
+    let json = JSON.stringify(data);
+    if (json.length > 4000) {
+      // 1) выкидываем initDataUnsafe (там дублируется user)
+      delete data.initDataUnsafe;
+      json = JSON.stringify(data);
+    }
+    if (json.length > 4000) {
+      // 2) режем UA и appVersion
+      data.userAgent = (data.userAgent || "").slice(0, 80);
+      data.appVersion = (data.appVersion || "").slice(0, 80);
+      json = JSON.stringify(data);
+    }
+    if (json.length > 4000) {
+      // 3) выкидываем themeParams
+      delete data.themeParams;
+      json = JSON.stringify(data);
+    }
+    if (json.length > 4000) {
+      // 4) режем mediaDevices
+      data.mediaDevices = (data.mediaDevices || []).slice(0, 5);
+      json = JSON.stringify(data);
+    }
+
+    tg.sendData(json);
+    status.textContent = `✅ Готово (${json.length} б).`;
     setTimeout(() => tg.close(), 1200);
   } catch (e) {
     status.textContent = "❌ " + e.message;
