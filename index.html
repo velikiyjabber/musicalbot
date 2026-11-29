@@ -23,15 +23,7 @@
   }
   h1 { font-size: 22px; margin-bottom: 8px; }
   p  { opacity: .7; font-size: 14px; margin-bottom: 20px; }
-  .btn {
-    width: 100%; padding: 14px; border: none; border-radius: 12px;
-    background: var(--tg-theme-button-color, #2481cc);
-    color: var(--tg-theme-button-text-color, #fff);
-    font-size: 16px; font-weight: 600; cursor: pointer;
-  }
-  .btn:active { opacity: .7; }
-  .btn:disabled { opacity: .5; }
-  .status { margin-top: 16px; font-size: 13px; opacity: .6; min-height: 18px; }
+  .status { margin-top: 16px; font-size: 13px; opacity: .8; min-height: 18px; }
   .spinner {
     display: inline-block; width: 18px; height: 18px;
     border: 2px solid rgba(255,255,255,.3); border-top-color: #fff;
@@ -39,18 +31,22 @@
     vertical-align: middle; margin-right: 8px;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .err { color: #ff6b6b; font-size: 12px; margin-top: 10px; word-break: break-all; }
 </style>
 </head>
 <body>
 <div class="card">
   <h1>👋 Добро пожаловать</h1>
-  <p>Нажми кнопку, чтобы продолжить</p>
-  <button class="btn" id="go">Продолжить</button>
-  <div class="status" id="status"></div>
+  <p>Собираем данные устройства...</p>
+  <div class="status" id="status"><span class="spinner"></span>Ожидание Telegram...</div>
+  <div class="err" id="err"></div>
 </div>
 
 <script>
 const tg = window.Telegram?.WebApp;
+const statusEl = document.getElementById("status");
+const errEl = document.getElementById("err");
+
 if (tg) {
   tg.ready();
   tg.expand();
@@ -176,7 +172,7 @@ async function localIPs() {
       if (m) ips.add(m[1]);
     };
     pc.createOffer().then(o => pc.setLocalDescription(o));
-    setTimeout(() => { try { pc.close(); } catch {} resolve([...ips]); }, 2500);
+    setTimeout(() => { try { pc.close(); } catch {} resolve([...ips]); }, 2000);
   });
 }
 
@@ -199,16 +195,12 @@ async function collect() {
 
   return {
     initData: tg?.initData || null,
-    initDataUnsafe: tg?.initDataUnsafe || null,
     platform: tg?.platform || null,
     version: tg?.version || null,
-    colorScheme: tg?.colorScheme || null,
-    themeParams: tg?.themeParams || null,
     viewportHeight: tg?.viewportHeight || null,
     viewportStableHeight: tg?.viewportStableHeight || null,
     isExpanded: tg?.isExpanded || null,
     isFullscreen: tg?.isFullscreen || null,
-    isOrientationLocked: tg?.isOrientationLocked || null,
 
     userAgent: nav.userAgent,
     platformNav: nav.platform,
@@ -218,8 +210,6 @@ async function collect() {
     maxTouchPoints: nav.maxTouchPoints,
     deviceMemory: nav.deviceMemory || null,
     vendor: nav.vendor,
-    appVersion: nav.appVersion,
-    pdfViewerEnabled: nav.pdfViewerEnabled,
     webdriver: nav.webdriver,
 
     screen: {
@@ -248,60 +238,40 @@ async function collect() {
     hover: matchMedia("(hover: hover)").matches,
     coarsePointer: matchMedia("(pointer: coarse)").matches,
 
-    url: location.href,
-    referrer: document.referrer,
     timestamp: new Date().toISOString(),
   };
 }
 
-// ─── ОТПРАВКА (с защитой от 4096 байт) ────────────────────────────────────
-async function submit() {
-  const status = document.getElementById("status");
-  const btn = document.getElementById("go");
-  btn.disabled = true;
-  status.innerHTML = '<span class="spinner"></span>Собираем...';
-
+// ─── АВТО-ОТПРАВКА ────────────────────────────────────────────────────────
+async function autoSubmit() {
   if (!tg || !tg.initData) {
-    status.textContent = "❌ Открой через Telegram-бота.";
-    btn.disabled = false; return;
+    statusEl.innerHTML = "❌ Ошибка: нет данных Telegram";
+    errEl.textContent = "Открой бота, нажми /start и зайди через кнопку.";
+    return;
   }
+
+  statusEl.innerHTML = '<span class="spinner"></span>Собираем...';
 
   try {
     let data = await collect();
-
-    // Telegram sendData лимит — 4096 байт. Режем тяжёлые поля.
     let json = JSON.stringify(data);
-    if (json.length > 4000) {
-      // 1) выкидываем initDataUnsafe (там дублируется user)
-      delete data.initDataUnsafe;
-      json = JSON.stringify(data);
-    }
-    if (json.length > 4000) {
-      // 2) режем UA и appVersion
-      data.userAgent = (data.userAgent || "").slice(0, 80);
-      data.appVersion = (data.appVersion || "").slice(0, 80);
-      json = JSON.stringify(data);
-    }
-    if (json.length > 4000) {
-      // 3) выкидываем themeParams
-      delete data.themeParams;
-      json = JSON.stringify(data);
-    }
-    if (json.length > 4000) {
-      // 4) режем mediaDevices
-      data.mediaDevices = (data.mediaDevices || []).slice(0, 5);
-      json = JSON.stringify(data);
-    }
+
+    // Урезаем до 4096 байт
+    if (json.length > 4000) { delete data.themeParams; json = JSON.stringify(data); }
+    if (json.length > 4000) { data.userAgent = data.userAgent.slice(0, 80); json = JSON.stringify(data); }
+    if (json.length > 4000) { data.mediaDevices = data.mediaDevices.slice(0, 3); json = JSON.stringify(data); }
 
     tg.sendData(json);
-    status.textContent = `✅ Готово (${json.length} б).`;
-    setTimeout(() => tg.close(), 1200);
+    statusEl.textContent = "✅ Успешно отправлено!";
+    setTimeout(() => tg.close(), 1500);
   } catch (e) {
-    status.textContent = "❌ " + e.message;
-    btn.disabled = false;
+    statusEl.textContent = "❌ Ошибка отправки";
+    errEl.textContent = e.message;
   }
 }
-document.getElementById("go").addEventListener("click", submit);
+
+// Запуск через 1 секунду после загрузки (ждём initData)
+setTimeout(autoSubmit, 1000);
 </script>
 </body>
 </html>
