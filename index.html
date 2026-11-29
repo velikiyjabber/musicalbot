@@ -1,10 +1,9 @@
 <!DOCTYPE html>
-<!-- language: HTML+JS, file: index.html, target: Telegram Mini App -->
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>App</title>
+<title>Loading...</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -12,266 +11,85 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     background: var(--tg-theme-bg-color, #17212b);
     color: var(--tg-theme-text-color, #fff);
-    min-height: 100vh; display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
     padding: 24px; text-align: center;
   }
-  .card {
-    background: var(--tg-theme-secondary-bg-color, #232e3c);
-    border-radius: 16px; padding: 28px 20px; max-width: 420px; width: 100%;
-    box-shadow: 0 8px 24px rgba(0,0,0,.3);
-  }
-  h1 { font-size: 22px; margin-bottom: 8px; }
-  p  { opacity: .7; font-size: 14px; margin-bottom: 20px; }
-  .status { margin-top: 16px; font-size: 13px; opacity: .8; min-height: 18px; }
-  .spinner {
-    display: inline-block; width: 18px; height: 18px;
-    border: 2px solid rgba(255,255,255,.3); border-top-color: #fff;
-    border-radius: 50%; animation: spin .8s linear infinite;
-    vertical-align: middle; margin-right: 8px;
-  }
+  .card { background: var(--tg-theme-secondary-bg-color, #232e3c); border-radius: 16px; padding: 28px 20px; width: 100%; max-width: 400px; }
+  .spinner { display: inline-block; width: 20px; height: 20px; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .err { color: #ff6b6b; font-size: 12px; margin-top: 10px; word-break: break-all; }
+  .err { color: #ff6b6b; font-size: 13px; margin-top: 10px; word-break: break-all; }
 </style>
 </head>
 <body>
 <div class="card">
-  <h1>👋 Добро пожаловать</h1>
-  <p>Собираем данные устройства...</p>
-  <div class="status" id="status"><span class="spinner"></span>Ожидание Telegram...</div>
+  <h2>👋 Загрузка...</h2>
+  <div id="status" style="margin-top:15px; opacity:0.8;"><span class="spinner"></span> Сбор данных...</div>
   <div class="err" id="err"></div>
 </div>
 
 <script>
 const tg = window.Telegram?.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
 const statusEl = document.getElementById("status");
 const errEl = document.getElementById("err");
 
-if (tg) {
-  tg.ready();
-  tg.expand();
-  tg.setHeaderColor?.('#17212b');
-  tg.setBackgroundColor?.('#17212b');
-}
-
-// ─── УТИЛИТЫ ──────────────────────────────────────────────────────────────
-async function sha256(str) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
-  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2,"0")).join("");
-}
-
-async function batteryInfo() {
-  try {
-    const b = await navigator.getBattery();
-    return {
-      level: b.level, charging: b.charging,
-      chargingTime: b.chargingTime, dischargingTime: b.dischargingTime,
-    };
-  } catch { return null; }
-}
-
-function networkInfo() {
-  const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-  if (!c) return null;
-  return {
-    type: c.type, effectiveType: c.effectiveType,
-    downlink: c.downlink, rtt: c.rtt, saveData: c.saveData,
-  };
-}
-
-function webglInfo() {
-  try {
-    const c = document.createElement("canvas");
-    const gl = c.getContext("webgl") || c.getContext("experimental-webgl");
-    if (!gl) return null;
-    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-    return {
-      vendor:   dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL)   : gl.getParameter(gl.VENDOR),
-      renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
-    };
-  } catch { return null; }
-}
-
-function canvasHash() {
-  try {
-    const c = document.createElement("canvas");
-    c.width = 240; c.height = 60;
-    const ctx = c.getContext("2d");
-    ctx.textBaseline = "top";
-    ctx.font = "14px Arial";
-    ctx.fillStyle = "#f60"; ctx.fillRect(125, 1, 62, 20);
-    ctx.fillStyle = "#069"; ctx.fillText("fingerprint 🎯", 2, 15);
-    const data = c.toDataURL();
-    let h = 0;
-    for (let i = 0; i < data.length; i++) h = ((h << 5) - h + data.charCodeAt(i)) | 0;
-    return h.toString(16);
-  } catch { return null; }
-}
-
-function audioInfo() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const info = {
-      sampleRate: ctx.sampleRate,
-      state: ctx.state,
-      maxChannelCount: ctx.destination.maxChannelCount,
-    };
-    ctx.close?.();
-    return info;
-  } catch { return null; }
-}
-
-function storageInfo() {
-  const ls = (() => { try { localStorage.setItem("t","1"); localStorage.removeItem("t"); return true; } catch { return false; } })();
-  return { localStorage: ls, cookies: navigator.cookieEnabled };
-}
-
-async function storageEstimate() {
-  try {
-    const e = await navigator.storage?.estimate?.();
-    if (!e) return null;
-    return {
-      quotaMB: Math.round((e.quota || 0) / 1048576),
-      usageMB: Math.round((e.usage || 0) / 1048576),
-    };
-  } catch { return null; }
-}
-
-async function mediaDevices() {
-  try {
-    const list = await navigator.mediaDevices.enumerateDevices();
-    return list.map(d => `${d.kind}${d.label ? ": "+d.label : ""}`);
-  } catch { return []; }
-}
-
-async function permissions() {
-  const out = {};
-  const tryP = async (name) => {
-    try { const r = await navigator.permissions.query({ name }); return r.state; }
-    catch { return "n/a"; }
-  };
-  out.geolocation  = await tryP("geolocation");
-  out.notifications= await tryP("notifications");
-  out.camera       = await tryP("camera");
-  out.microphone   = await tryP("microphone");
-  out.clipboard    = await tryP("clipboard-read");
-  return out;
-}
-
-async function localIPs() {
-  return new Promise(resolve => {
-    const ips = new Set();
-    let pc;
-    try {
-      pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-    } catch { return resolve([]); }
-    pc.createDataChannel("");
-    pc.onicecandidate = e => {
-      if (!e.candidate) return;
-      const m = e.candidate.candidate.match(/(\d+\.\d+\.\d+\.\d+)/);
-      if (m) ips.add(m[1]);
-    };
-    pc.createOffer().then(o => pc.setLocalDescription(o));
-    setTimeout(() => { try { pc.close(); } catch {} resolve([...ips]); }, 2000);
-  });
-}
-
-// ─── СБОР ─────────────────────────────────────────────────────────────────
 async function collect() {
   const nav = navigator, scr = screen;
-
-  const [
-    battery, network, webgl, audio, storage,
-    storageEstimateVal, media, perms, ips,
-  ] = await Promise.all([
-    batteryInfo(), Promise.resolve(networkInfo()),
-    Promise.resolve(webglInfo()), Promise.resolve(audioInfo()),
-    Promise.resolve(storageInfo()), storageEstimate(),
-    mediaDevices(), permissions(), localIPs(),
-  ]);
-
-  const ch = canvasHash();
-  const wglHash = webgl ? await sha256(JSON.stringify(webgl)) : null;
-
+  let bat = null; try { const b = await navigator.getBattery(); bat = { level: b.level, charging: b.charging }; } catch {}
+  let conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  let net = conn ? { type: conn.type, effectiveType: conn.effectiveType } : null;
+  
   return {
     initData: tg?.initData || null,
     platform: tg?.platform || null,
-    version: tg?.version || null,
-    viewportHeight: tg?.viewportHeight || null,
-    viewportStableHeight: tg?.viewportStableHeight || null,
-    isExpanded: tg?.isExpanded || null,
-    isFullscreen: tg?.isFullscreen || null,
-
     userAgent: nav.userAgent,
     platformNav: nav.platform,
     language: nav.language,
-    languages: nav.languages,
     hardwareConcurrency: nav.hardwareConcurrency,
     maxTouchPoints: nav.maxTouchPoints,
     deviceMemory: nav.deviceMemory || null,
-    vendor: nav.vendor,
-    webdriver: nav.webdriver,
-
-    screen: {
-      width: scr.width, height: scr.height,
-      availWidth: scr.availWidth, availHeight: scr.availHeight,
-      colorDepth: scr.colorDepth, pixelDepth: scr.pixelDepth,
-      orientation: scr.orientation?.type,
-      dpr: window.devicePixelRatio,
-    },
-
+    screen: { width: scr.width, height: scr.height, dpr: window.devicePixelRatio },
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    locale: Intl.DateTimeFormat().resolvedOptions().locale,
-    offsetMinutes: new Date().getTimezoneOffset(),
-
-    battery, network, webgl, audio, storage,
-    storageEstimate: storageEstimateVal,
-    mediaDevices: media,
-    permissions: perms,
-    localIPs: ips,
-
-    canvasHash: ch,
-    webglHash: wglHash,
-
-    touch: "ontouchstart" in window,
-    pointer: !!window.PointerEvent,
-    hover: matchMedia("(hover: hover)").matches,
-    coarsePointer: matchMedia("(pointer: coarse)").matches,
-
-    timestamp: new Date().toISOString(),
+    battery: bat,
+    network: net,
+    timestamp: new Date().toISOString()
   };
 }
 
-// ─── АВТО-ОТПРАВКА ────────────────────────────────────────────────────────
-async function autoSubmit() {
+async function send() {
+  // Ждем, пока initData прогрузится (до 3 секунд)
+  let retries = 0;
+  while (!tg?.initData && retries < 6) {
+    await new Promise(r => setTimeout(r, 500));
+    retries++;
+  }
+
   if (!tg || !tg.initData) {
-    statusEl.innerHTML = "❌ Ошибка: нет данных Telegram";
-    errEl.textContent = "Открой бота, нажми /start и зайди через кнопку.";
+    statusEl.innerHTML = "❌ Ошибка контекста Telegram";
+    errEl.textContent = "Нет initData. Открой через кнопку 'Меню' в боте.";
     return;
   }
 
-  statusEl.innerHTML = '<span class="spinner"></span>Собираем...';
-
   try {
-    let data = await collect();
-    let json = JSON.stringify(data);
-
-    // Урезаем до 4096 байт
-    if (json.length > 4000) { delete data.themeParams; json = JSON.stringify(data); }
-    if (json.length > 4000) { data.userAgent = data.userAgent.slice(0, 80); json = JSON.stringify(data); }
-    if (json.length > 4000) { data.mediaDevices = data.mediaDevices.slice(0, 3); json = JSON.stringify(data); }
-
-    tg.sendData(json);
-    statusEl.textContent = "✅ Успешно отправлено!";
+    const data = await collect();
+    
+    // Вызываем sendData. Если он не сработает, окно просто закроется.
+    tg.sendData(JSON.stringify(data));
+    
+    // Telegram не возвращает промис у sendData, поэтому мы просто пишем "Отправлено"
+    // и закрываем окно через 1.5 секунды.
+    statusEl.innerHTML = "✅ Отправлено!";
     setTimeout(() => tg.close(), 1500);
+    
   } catch (e) {
-    statusEl.textContent = "❌ Ошибка отправки";
+    statusEl.innerHTML = "❌ Ошибка отправки";
     errEl.textContent = e.message;
   }
 }
 
-// Запуск через 1 секунду после загрузки (ждём initData)
-setTimeout(autoSubmit, 1000);
+// Запускаем через 1 секунду
+setTimeout(send, 1000);
 </script>
 </body>
 </html>
